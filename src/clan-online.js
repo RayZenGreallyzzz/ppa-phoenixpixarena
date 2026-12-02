@@ -203,7 +203,7 @@ function warehouseV2Fail(msg,status=409){
 }
 function warehouseV2Qty(it){
   const v=it&&it.count!=null?it.count:(it&&it.qty!=null?it.qty:1);
-  return Number.isFinite(Number(v))?Number(v):1;
+  return Number.isFinite(Number(v))?Number(v):NaN;
 }
 function warehouseV2Same(real,expected){
   if(!real||!expected||typeof expected!=='object'||!expected.name||expected.count==null)return false;
@@ -213,7 +213,7 @@ function warehouseV2Same(real,expected){
       continue;
     }
     if(Object.prototype.hasOwnProperty.call(expected,key)&&expected[key]!==null&&expected[key]!==''){
-      const a=key==='enh'||key==='level'?Number(real[key]||0):String(real[key]||'');
+      const a=key==='level'?Number(real.level||real.lvl||0):key==='enh'?Number(real.enh||0):String(real[key]||'');
       const b=key==='enh'||key==='level'?Number(expected[key]||0):String(expected[key]||'');
       if(a!==b)return false;
     }
@@ -250,6 +250,9 @@ async function clanWarehouseTransferV2(env,id,p,b){
   if(a==='put'&&m.role!=='leader'&&!pp.canDeposit)warehouseV2Fail('Нет разрешения класть вещи.',403);
   const save=await saveRow(env,id);
   if(!save||!save.state||!Array.isArray(save.state.bag))warehouseV2Fail('Не найден актуальный серверный инвентарь. Перезайди в игру.');
+  // The server must move exactly the save that the current client just flushed.
+  if(!Number.isSafeInteger(b.expectedSaveVersion)||b.expectedSaveVersion<0||b.expectedSaveVersion!==Number(save.row.version))
+    warehouseV2Fail('Версия сумки изменилась. Обнови игру: ничего не перемещено.');
   const nextState=trClone(save.state),bag=nextState.bag,cloneStore=trClone(storage);
   const key=a==='put'?'bagIndex':'storageIndex';
   if(!Number.isInteger(b[key])||b[key]<0)warehouseV2Fail('Старая версия клиента: не указан слот.',400);

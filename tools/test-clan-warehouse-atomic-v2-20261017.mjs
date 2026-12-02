@@ -60,7 +60,7 @@ function mockDb(bag=[],warehouse=[]){
   };return db;
 }
 const nextReq=(()=>{let n=1;return ()=>('atomic_case_'+String(n++).padStart(9,'0'))})();
-const call=async(db,actionType,attrs={})=>transfer({DB:db,CLAN_WAREHOUSE_TRANSFER_V2:'ENABLED_FOR_TEST'},id,p,{action:actionType,requestId:nextReq(),source:'keeper',...attrs});
+const call=async(db,actionType,attrs={})=>transfer({DB:db,CLAN_WAREHOUSE_TRANSFER_V2:'ENABLED_FOR_TEST'},id,p,{action:actionType,requestId:nextReq(),expectedSaveVersion:db.data.saves[id].version,source:'keeper',...attrs});
 const read=async r=>await r.json();
 let db=mockDb([potion]);
 const baseOther=JSON.stringify(db.data.meta.beta),before=JSON.parse(db.data.saves[id].state_json);
@@ -97,19 +97,26 @@ await assert.rejects(()=>call(db,'put',{bagIndex:0,item:{...potion,count:10}}),/
 assert.deepEqual(db.data,old,'mismatched potion stack never consumed');
 await assert.rejects(()=>call(db,'put',{bagIndex:0,item:{uid:potion.uid,name:potion.name,count:15}}),/количество уже изменились/);
 assert.deepEqual(db.data,old,'old client lacking kind/refId cannot burn potions');
+await assert.rejects(()=>call(db,'put',{bagIndex:0,item:clone(potion),expectedSaveVersion:11}),/Версия сумки изменилась/);
+assert.deepEqual(db.data,old,'a newer cloud save cannot be used for an earlier click');
 db.forceConflict=true;
 await assert.rejects(()=>call(db,'put',{bagIndex:0,item:clone(potion)}),/одновременно/);
 assert.deepEqual(db.data,old,'CAS conflict rollback touches neither bag nor warehouse nor op log');
 db=mockDb([potion,potion]);const repeated='same_requested_once_12345';
 const parallel=await Promise.all([
-  transfer({DB:db},id,p,{action:'put',requestId:repeated,bagIndex:0,item:clone(potion)}),
-  transfer({DB:db},id,p,{action:'put',requestId:repeated,bagIndex:0,item:clone(potion)})
+  transfer({DB:db},id,p,{action:'put',requestId:repeated,expectedSaveVersion:12,bagIndex:0,item:clone(potion)}),
+  transfer({DB:db},id,p,{action:'put',requestId:repeated,expectedSaveVersion:12,bagIndex:0,item:clone(potion)})
 ]);
 const results=await Promise.all(parallel.map(read));
 assert.equal(results.filter(x=>x.duplicate).length,1,'one concurrent request recognized as duplicate');
 assert.equal(JSON.parse(db.data.saves[id].state_json).bag.length,1);
 assert.equal(JSON.parse(db.data.meta.alpha.storage_json).length,1,'one of two identical stacks transferred');
 assert.equal(Object.keys(db.data.ops).length,1,'durable op guard retained');
+db=mockDb([{...gear,level:undefined,lvl:20}]);
+assert.equal((await read(await call(db,'put',{bagIndex:0,item:{...gear,level:20}}))).ok,true,'legacy lvl is accepted as level');
+db=mockDb([{...potion,count:'broken'}]);const malformed=clone(db.data);
+await assert.rejects(()=>call(db,'put',{bagIndex:0,item:{...potion,count:1}}),/количество уже изменились/);
+assert.deepEqual(db.data,malformed,'invalid counts never silently become one');
 db=mockDb([gear],[gear]);const duplicated=clone(db.data);
 await assert.rejects(()=>call(db,'put',{bagIndex:0,item:clone(gear)}),/уникальный предмет уже есть/);
 assert.deepEqual(db.data,duplicated,'unique gear cannot duplicate');

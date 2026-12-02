@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 const html=fs.readFileSync('public/index.html','utf8');
 const client=fs.readFileSync('gateway/online-client.js','utf8');
 const server=fs.readFileSync('src/clan-online.js','utf8');
+const bridge=fs.readFileSync('gateway/ppa-bridge.js','utf8');
 for(const [name,condition] of [
   ['pilot leader toggle',html.includes('clanV2Pilot')&&html.includes('ENABLE_CLAN_PILOT_V2')],
   ['pilot field in both UIs',html.includes('CLAN_LOCAL_STATE.warehouseV2Pilot=!!state.warehouseV2Pilot')&&html.includes('warehouseV2Pilot:!!CLAN_LOCAL_STATE.warehouseV2Pilot')],
@@ -13,8 +14,9 @@ for(const [name,condition] of [
   ['parent cannot fall through into legacy storageMove',html.includes("if(d.mode==='clan'||d.source==='clanMenu'){ppaClanStorageTransferV2(")],
   ['legacy clan mutation remains blocked',html.includes("function storageMove(mode,direction,idx,source){if(mode==='clan'){try{showPickup(")],
   ['mass clan transfer remains blocked',html.includes("else if(d.type==='storageMoveAll'){if(d.mode==='clan')")],
-  ['client cloud save is flushed before transfer',client.includes('await flushClanTradeSave();')&&client.includes('var moved=await PPA.ppaClanAction(req);')],
-  ['client does not push success state to old local bag',client.includes('if(moved&&moved.ok&&window.PPA_CLOUD)window.PPA_CLOUD.ready=false;')],
+  ['exclusive fresh-save barrier',client.includes('return PPA.ppaWarehouseTransfer(req);')&&bridge.includes('var saved=await performSave(snap,knownSaveVersion);')],
+  ['client sends exact save version',bridge.includes('expectedSaveVersion:saved.version')&&server.includes('b.expectedSaveVersion!==Number(save.row.version)')],
+  ['client blocks stale saves after transfer starts',bridge.includes('attempted=true;cloudSaveLoaded=false;')],
   ['pilot scoped by leader',server.includes("m.role!=='leader'||String(c.leader_id)!==id")&&server.includes("pilot&&Number(pilot.enabled)===1")],
   ['pilot schema default off',server.includes("CREATE TABLE IF NOT EXISTS clan_warehouse_pilot_v2")]
 ])assert.ok(condition,name);
@@ -63,6 +65,11 @@ assert.equal(t.state.bag[0].count,15,'failed move cannot consume 15 potions');
 assert.equal(t.state.storage.clan.length,0,'failed move cannot fake item in storage');
 assert.equal(t.reloads,0);
 assert.equal(t.timers.length,1,'failure reloads old client for fresh cloud state');
+t=setup({handler:async()=>{const e=Error('live bag unavailable');e.warehouseNoReload=true;throw e;}});
+t.ctx.ppaClanStorageTransferV2('put',0,'keeper');
+await settle();
+assert.equal(t.timers.length,0,'preflight rejection does not discard unsaved local bag by reloading');
+assert.equal(t.state.bag[0].count,15);
 t=setup({piloted:false});
 t.ctx.ppaClanStorageTransferV2('put',0,'keeper');
 await settle();

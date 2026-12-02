@@ -8327,6 +8327,7 @@ function ppaClanStorageTransferV2(direction,idx,source,expected){
     try{showPickup('Клановый склад: '+String(e&&e.message||e||'ошибка'),'#ff7777')}catch(_){}
     // A cloud-save/version conflict requires reloading the authoritative
     // inventory before another click; retain the old local item meanwhile.
+    if(e&&e.warehouseNoReload)return;
     setTimeout(function(){location.reload()},1800);
   });
 }

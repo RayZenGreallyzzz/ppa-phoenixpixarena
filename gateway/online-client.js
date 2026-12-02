@@ -266,15 +266,12 @@
         return {ok:false,message:'Массовое перемещение клановых вещей отключено для защиты от дублирования.'};
       }
       if(req.action==='put'||req.action==='take'){
-        // Flush the CURRENT local bag to D1 first so purchases and other actions
-        // are never lost. Fail closed on cloud-save CAS conflict.
-        await flushClanTradeSave();
-        var moved=await PPA.ppaClanAction(req);
-        // The D1 transfer just advanced saves.version. Do NOT push clan state
-        // into the old game's inventory or cloud-save the stale snapshot.
-        // The parent performs a full authoritative reload on success.
-        if(moved&&moved.ok&&window.PPA_CLOUD)window.PPA_CLOUD.ready=false;
-        return moved;
+        // The bridge owns the exclusive save/transfer queue. No localStorage
+        // fallback and no normal autosave between the flush and D1 transfer.
+        if(typeof PPA.ppaWarehouseTransfer!=='function'){
+          var e=new Error('Обнови клиент: безопасный перенос склада недоступен.');e.warehouseNoReload=true;throw e;
+        }
+        return PPA.ppaWarehouseTransfer(req);
       }
       var r=await clanCall(req);
       if(r&&r.balances&&Number.isFinite(Number(r.balances.gold)))INV.gold=Math.max(0,Number(r.balances.gold));
