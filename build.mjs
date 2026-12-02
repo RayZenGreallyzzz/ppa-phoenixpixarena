@@ -8289,6 +8289,18 @@ for(const [label,needle] of [
 // authenticated leader has explicitly opted in to the server pilot.
 const ppaV2ParentTransfer=String.raw`
 var PPA_CLAN_V2_BUSY=false;
+var PPA_CLAN_V2_BLOCKER=null;
+function ppaClanWarehouseBlockKeys(e){e.preventDefault();e.stopImmediatePropagation();}
+function ppaClanWarehouseLockUi(on){
+  try{
+    if(typeof document==='undefined')return;
+    if(!on){if(PPA_CLAN_V2_BLOCKER)PPA_CLAN_V2_BLOCKER.remove();PPA_CLAN_V2_BLOCKER=null;window.removeEventListener('keydown',ppaClanWarehouseBlockKeys,true);return;}
+    if(PPA_CLAN_V2_BLOCKER)return;
+    var el=document.createElement('div');el.setAttribute('role','status');el.setAttribute('aria-live','polite');
+    el.style.cssText='position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgba(0,0,0,.65);color:#ffe5af;font:700 16px sans-serif;text-align:center;padding:24px;touch-action:none;pointer-events:auto';
+    el.textContent='Синхронизация склада…';document.body.appendChild(el);PPA_CLAN_V2_BLOCKER=el;window.addEventListener('keydown',ppaClanWarehouseBlockKeys,true);
+  }catch(_){}
+}
 function ppaClanStorageTransferV2(direction,idx,source,expected){
   if(!CLAN_LOCAL_STATE.warehouseV2Pilot){try{showPickup('Клановый склад сейчас только для просмотра','#ffcf72')}catch(_){};return;}
   if(PPA_CLAN_V2_BUSY){try{showPickup('Подожди завершения предыдущего переноса','#ffcf72')}catch(_){};return;}
@@ -8314,7 +8326,7 @@ function ppaClanStorageTransferV2(direction,idx,source,expected){
     count:Number(real.count==null?(real.qty==null?1:real.qty):real.count)};
   var req={action:direction,requestId:requestId,item:item,source:source||'keeper'};
   if(direction==='put')req.bagIndex=idx;else req.storageIndex=idx;
-  PPA_CLAN_V2_BUSY=true;
+  PPA_CLAN_V2_BUSY=true;ppaClanWarehouseLockUi(true);
   try{showPickup('Сохраняю и проверяю предмет на сервере…','#e9c579')}catch(_){}
   Promise.resolve().then(function(){return window.PPA_CLAN_STORAGE_HANDLER(req)}).then(function(r){
     if(!r||!r.ok)throw new Error(r&&r.message||'Сервер не подтвердил перенос');
@@ -8323,11 +8335,11 @@ function ppaClanStorageTransferV2(direction,idx,source,expected){
     // state is authoritative and will be loaded by a full reload.
     location.reload();
   }).catch(function(e){
-    PPA_CLAN_V2_BUSY=false;
     try{showPickup('Клановый склад: '+String(e&&e.message||e||'ошибка'),'#ff7777')}catch(_){}
     // A cloud-save/version conflict requires reloading the authoritative
     // inventory before another click; retain the old local item meanwhile.
-    if(e&&e.warehouseNoReload)return;
+    if(e&&e.warehouseNoReload){PPA_CLAN_V2_BUSY=false;ppaClanWarehouseLockUi(false);return;}
+    if(PPA_CLAN_V2_BLOCKER)PPA_CLAN_V2_BLOCKER.textContent='Проверяю результат на сервере…';
     setTimeout(function(){location.reload()},1800);
   });
 }

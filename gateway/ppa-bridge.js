@@ -270,6 +270,7 @@
       if(warehouseBusy){var e=new Error('Перенос предмета ещё выполняется.');e.code='CLAN_WAREHOUSE_BUSY';throw e;}
       await auth();
       var r=await call('/api/save/load');
+      if(warehouseBusy){var e=new Error('Перенос предмета ещё выполняется.');e.code='CLAN_WAREHOUSE_BUSY';throw e;}
       noteSaveVersion(r&&r.version!=null?r.version:0);
       cloudSaveLoaded=true;
       saveConflict=null;saveConflictKey='';
