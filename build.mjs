@@ -8315,6 +8315,7 @@ function ppaClanStorageTransferV2(direction,idx,source,expected){
   if(expected){
     if(expected.uid&&String(expected.uid)!==String(real.uid||'')){try{showPickup('Список изменился. Переоткрой склад','#ff7777')}catch(_){};return;}
     if(expected.name&&String(expected.name)!==String(real.name||'')){try{showPickup('Список изменился. Переоткрой склад','#ff7777')}catch(_){};return;}
+    if((expected.kind&&String(expected.kind)!==String(real.kind||''))||(expected.refId&&String(expected.refId)!==String(real.refId||''))){try{showPickup('Тип предмета изменился. Переоткрой склад','#ff7777')}catch(_){};return;}
     if(expected.count!=null&&Number(expected.count)!==Number(real.count==null?(real.qty==null?1:real.qty):real.count)){try{showPickup('Количество изменилось. Переоткрой склад','#ff7777')}catch(_){};return;}
   }
   var requestId='w2_'+(window.crypto&&typeof window.crypto.randomUUID==='function'?
@@ -8338,7 +8339,7 @@ function ppaClanStorageTransferV2(direction,idx,source,expected){
     try{showPickup('Клановый склад: '+String(e&&e.message||e||'ошибка'),'#ff7777')}catch(_){}
     // A cloud-save/version conflict requires reloading the authoritative
     // inventory before another click; retain the old local item meanwhile.
-    if(e&&e.warehouseNoReload){PPA_CLAN_V2_BUSY=false;ppaClanWarehouseLockUi(false);return;}
+    if(e&&e.warehouseNoReload){PPA_CLAN_V2_BUSY=false;ppaClanWarehouseLockUi(false);try{clanNotice(String(e.message||'Ошибка склада'));}catch(_){};return;}
     if(PPA_CLAN_V2_BLOCKER)PPA_CLAN_V2_BLOCKER.textContent='Проверяю результат на сервере…';
     setTimeout(function(){location.reload()},1800);
   });
@@ -8426,6 +8427,37 @@ for(const needle of ['function ppaClanStorageTransferV2(','type:&#x27;clanWareho
 'ENABLE_CLAN_PILOT_V2','PPA_CLAN_V2_BUSY','putAll.disabled=true;take.disabled=!canTake;takeAll.disabled=true;'])
   if(!output.includes(needle))throw new Error('V2 client integration missing '+needle);
 /* ======================================================================== */
+
+
+/* === WAREHOUSE VIEW · SHARE ITEM IDENTITY AND ART ========================= */
+const ppaWarehouseUiMapper=String.raw`
+function storageItemForUi(it){
+  if(!it)return null;
+  var ui=ppaLegacyStorageItemForUi(Object.assign({},it));
+  if(!ui)return ui;
+  ui.kind=String(it.kind||'');
+  ui.refId=String(it.refId||'');
+  ui.count=Number(it.count==null?(it.qty==null?1:it.qty):it.count);
+  if(!Number.isFinite(ui.count)||ui.count<1)ui.count=1;
+  function safeArt(s){return typeof s==='string'&&(/^(?:\/assets\/|https:\/\/)[^\s"'<>]+$/.test(s)||/^data:image\/(?:png|webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s))?s:'';}
+  var art=safeArt(it.img)||safeArt(it.iconArt)||safeArt(it.cardArt)||safeArt(it.src)||safeArt(ui.img);
+  if(!art&&typeof window.PPA_UI_RESOLVE_IMG==='function'){
+    try{art=safeArt(window.PPA_UI_RESOLVE_IMG(ui.kind||'gear',ui.uid||'',ui.slot||'',ui.rarity||'common',ui.classKey||'',ui.petName||'',ui.refId||'',ui.name||''));}catch(_){}
+  }
+  ui.img=art||'';
+  return ui;
+}
+`;
+const ppaWarehouseMapperAnchor='function storageItemForUi(it){';
+if(output.split(ppaWarehouseMapperAnchor).length!==2)throw new Error('Warehouse UI mapper target missing');
+output=output.replace(ppaWarehouseMapperAnchor,ppaWarehouseUiMapper+'\nfunction ppaLegacyStorageItemForUi(it){');
+// Keeper must send the clicked identity, just as the Clan Master does.
+for(const [direction,itemExpr] of [['put','(ST.bag||[])[selected.idx]'],['take','((ST.storage||{})[activeStoreMode()]||[])[selected.idx]']]){
+  const old=ppaEscapeSrcdocCode("parent.postMessage({type:'storageMove',direction:'"+direction+"',mode:activeStoreMode(),idx:selected.idx,source:'keeper'},'*');");
+  const next=ppaEscapeSrcdocCode("parent.postMessage({type:'storageMove',direction:'"+direction+"',mode:activeStoreMode(),idx:selected.idx,item:"+itemExpr+",source:'keeper'},'*');");
+  if(output.split(old).length!==2)throw new Error('Keeper click identity target missing: '+direction);
+  output=output.replace(old,next);
+}
 
 /* === CLAN MAGISTER · FRESH BAG SNAPSHOT FROM SAME SOURCE AS KEEPER ======== */
 // This UI-only change never saves or edits inventory. Both Keeper and Clan

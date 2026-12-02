@@ -6,6 +6,17 @@ const html=fs.readFileSync('public/index.html','utf8');
 const client=fs.readFileSync('gateway/online-client.js','utf8');
 const server=fs.readFileSync('src/clan-online.js','utf8');
 const bridge=fs.readFileSync('gateway/ppa-bridge.js','utf8');
+// Exercise the exact generated shared mapper with a minimal legacy projection.
+const mapStart=html.indexOf('function storageItemForUi(it){');
+const mapEnd=html.indexOf('function ppaLegacyStorageItemForUi(it){',mapStart);
+assert.ok(mapStart>=0&&mapEnd>mapStart,'shared storage UI mapper is installed');
+const mapperCtx={window:{PPA_UI_RESOLVE_IMG:(kind,uid,slot,rarity,cls,pet,ref)=>kind==='material'&&ref==='blood'?'/assets/blood.webp':''},ppaLegacyStorageItemForUi:it=>({name:it.name,uid:it.uid,img:'',count:1})};
+vm.createContext(mapperCtx);vm.runInContext(html.slice(mapStart,mapEnd),mapperCtx);
+const rawResource={kind:'material',refId:'blood',uid:'blood',name:'Blood',qty:15};
+const projected=mapperCtx.storageItemForUi(rawResource);
+assert.equal(projected.kind,'material');assert.equal(projected.refId,'blood');assert.equal(projected.count,15);assert.equal(projected.img,'/assets/blood.webp');assert.equal(rawResource.img,undefined);
+assert.ok(html.includes('item:(ST.bag||[])[selected.idx]'),'Keeper deposit sends displayed identity');
+assert.ok(html.includes('item:((ST.storage||{})[activeStoreMode()]||[])[selected.idx]'),'Keeper withdraw sends displayed identity');
 for(const [name,condition] of [
   ['pilot leader toggle',html.includes('clanV2Pilot')&&html.includes('ENABLE_CLAN_PILOT_V2')],
   ['pilot field in both UIs',html.includes('CLAN_LOCAL_STATE.warehouseV2Pilot=!!state.warehouseV2Pilot')&&html.includes('warehouseV2Pilot:!!CLAN_LOCAL_STATE.warehouseV2Pilot')],
@@ -81,7 +92,7 @@ console.log('PASS V2 client end-to-end: Keeper + Clan Master, 15 potions, metada
 {
   const req={action:'put',requestId:'w2_test_nonce_123456789',bagIndex:0,item:{name:'Potion',count:15}};
   function harness(){
-    const calls=[];let version=12,gate=null,failMove=false,failSave=false;
+    const calls=[];let version=12,gate=null,failMove=false,failSave=false,refuseMove=false;
     const cloud={ready:true,version:12,timer:0};
     let snap={bag:[{name:'Potion',count:15}]};
     const win={Telegram:{WebApp:{initData:'mock',ready(){},expand(){}}},PPA_CLOUD:cloud,ppaBuildSaveObject:()=>snap};
@@ -100,6 +111,7 @@ console.log('PASS V2 client end-to-end: Keeper + Clan Master, 15 potions, metada
       if(path==='/api/clan/action'){
         assert.equal(body.expectedSaveVersion,version);
         if(failMove)throw Error('lost response');
+        if(refuseMove)return {ok:false,status:423,json:async()=>({ok:false,code:'CLAN_STORAGE_READONLY',message:'Read only'})};
         return reply({ok:true,saveVersion:++version});
       }
       throw Error('unexpected '+path);
@@ -107,7 +119,7 @@ console.log('PASS V2 client end-to-end: Keeper + Clan Master, 15 potions, metada
     vm.runInNewContext(bridge,{window:win,fetch,localStorage:ls,sessionStorage:ls,
       setTimeout(f){f();return 1},clearTimeout(){},showPickup(){},console});
     return {win,cloud,calls,setGate(p){gate=p},setSnap(s){snap=s},
-      setFailMove(){failMove=true},setFailSave(){failSave=true}};
+      setFailMove(){failMove=true},setFailSave(){failSave=true},setRefuseMove(){refuseMove=true}};
   }
   async function spin(pred){for(let i=0;i<100;i++){if(pred())return;await Promise.resolve()}throw Error('pending save not reached')}
   let h=harness();
@@ -139,5 +151,8 @@ console.log('PASS V2 client end-to-end: Keeper + Clan Master, 15 potions, metada
   await assert.rejects(h.win.PPA.ppaWarehouseTransfer(req),e=>e.warehouseNoReload===true);
   assert.equal(h.cloud.ready,true);
   assert.equal(h.calls.some(c=>c.path==='/api/clan/action'),false);
+  h=harness();await h.win.PPA.ppaLoadSave();h.setRefuseMove();
+  await assert.rejects(h.win.PPA.ppaWarehouseTransfer(req),e=>e.warehouseNoReload===true&&e.code==='CLAN_STORAGE_READONLY');
+  assert.equal(h.cloud.ready,true,'confirmed refusal with unchanged save does not reload');
   console.log('PASS warehouse bridge: exclusive queue, live bag, exact version, no stale write, network and preflight failures.');
 }

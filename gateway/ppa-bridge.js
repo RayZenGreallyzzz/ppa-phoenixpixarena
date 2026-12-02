@@ -179,7 +179,7 @@
       var e=new Error('Склад или облачная сумка ещё не готовы. Ничего не перемещено.');e.warehouseNoReload=true;return Promise.reject(e);
     }
     warehouseBusy=true;
-    var cloud=window.PPA_CLOUD,attempted=false;
+    var cloud=window.PPA_CLOUD,attempted=false,flushedVersion=null;
     clearTimeout(cloud.timer);cloud.timer=0;cloud.ready=false;
     var operation=saveQueue.catch(function(){}).then(async function(){
       await auth();
@@ -190,10 +190,16 @@
       if(!saved||saved.ok!==true||!Number.isSafeInteger(saved.version)||saved.version<0)throw new Error('Сервер не подтвердил версию сумки.');
       // Any outcome after the request is sent requires a real cloud load. A lost
       // response may mean it committed; queued stale snapshots must not upload.
+      flushedVersion=saved.version;
       attempted=true;cloudSaveLoaded=false;
       return call('/api/clan/action',Object.assign({},req,{expectedSaveVersion:saved.version}));
-    }).catch(function(err){
+    }).catch(async function(err){
       if(!attempted&&cloudSaveLoaded){err.warehouseNoReload=true;cloud.ready=true;}
+      // A definitive refusal with the same cloud version cannot have moved the item.
+      // Preserve the live bag and leave the window open; ambiguous failures still reload.
+      if(attempted&&err&&(err.code==='CLAN_STORAGE_READONLY'||err.code==='CLAN_WAREHOUSE_V2_REJECTED')){
+        try{var check=await call('/api/save/load');if(check&&check.ok&&check.version===flushedVersion){cloudSaveLoaded=true;cloud.ready=true;err.warehouseNoReload=true;}}catch(_){}
+      }
       throw err;
     }).finally(function(){warehouseBusy=false;});
     saveQueue=operation;
