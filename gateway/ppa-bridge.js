@@ -267,6 +267,7 @@
     ppaAuthTelegram:auth,
     ppaLoadProfile:loadProfileServerOnly,
     ppaLoadSave:async function(){
+      if(warehouseBusy){var e=new Error('Перенос предмета ещё выполняется.');e.code='CLAN_WAREHOUSE_BUSY';throw e;}
       await auth();
       var r=await call('/api/save/load');
       noteSaveVersion(r&&r.version!=null?r.version:0);

@@ -76,3 +76,68 @@ await settle();
 assert.equal(t.calls.length,0,'pilot disabled sends no server request');
 assert.equal(t.state.bag[0].count,15);
 console.log('PASS V2 client end-to-end: Keeper + Clan Master, 15 potions, metadata, double tap, authoritative reload, failed request, pilot off.');
+
+/* Execute the actual gateway bridge with fake HTTP; no Telegram/D1 access. */
+{
+  const req={action:'put',requestId:'w2_test_nonce_123456789',bagIndex:0,item:{name:'Potion',count:15}};
+  function harness(){
+    const calls=[];let version=12,gate=null,failMove=false,failSave=false;
+    const cloud={ready:true,version:12,timer:0};
+    let snap={bag:[{name:'Potion',count:15}]};
+    const win={Telegram:{WebApp:{initData:'mock',ready(){},expand(){}}},PPA_CLOUD:cloud,ppaBuildSaveObject:()=>snap};
+    const ls={getItem(){return null},removeItem(){},setItem(){}};
+    const reply=data=>({ok:true,json:async()=>data});
+    const fetch=async(path,opts)=>{
+      const body=JSON.parse(opts.body);calls.push({path,body});
+      if(path==='/api/auth')return reply({ok:true,user:{id:'777'}});
+      if(path==='/api/save/load')return reply({ok:true,version,state:{bag:[]}});
+      if(path==='/api/save'){
+        if(gate){const pending=gate;gate=null;await pending;}
+        if(failSave)throw Error('save network down');
+        assert.equal(body.version,version);
+        return reply({ok:true,version:++version});
+      }
+      if(path==='/api/clan/action'){
+        assert.equal(body.expectedSaveVersion,version);
+        if(failMove)throw Error('lost response');
+        return reply({ok:true,saveVersion:++version});
+      }
+      throw Error('unexpected '+path);
+    };
+    vm.runInNewContext(bridge,{window:win,fetch,localStorage:ls,sessionStorage:ls,
+      setTimeout(f){f();return 1},clearTimeout(){},showPickup(){},console});
+    return {win,cloud,calls,setGate(p){gate=p},setSnap(s){snap=s},
+      setFailMove(){failMove=true},setFailSave(){failSave=true}};
+  }
+  async function spin(pred){for(let i=0;i<100;i++){if(pred())return;await Promise.resolve()}throw Error('pending save not reached')}
+  let h=harness();
+  await h.win.PPA.ppaLoadSave();
+  let release;h.setGate(new Promise(r=>release=r));
+  const older=h.win.PPA.ppaSaveGame({bag:[{name:'old',count:1}]},12);
+  await spin(()=>h.calls.some(c=>c.path==='/api/save'));
+  const moving=h.win.PPA.ppaWarehouseTransfer(req);
+  assert.equal(h.cloud.ready,false);
+  await assert.rejects(h.win.PPA.ppaSaveGame({bag:[]},12),{code:'CLAN_WAREHOUSE_BUSY'});
+  await assert.rejects(h.win.PPA.ppaWarehouseTransfer(req));
+  await assert.rejects(h.win.PPA.ppaLoadSave(),{code:'CLAN_WAREHOUSE_BUSY'});
+  release();await older;await moving;
+  const writes=h.calls.filter(c=>c.path==='/api/save'||c.path==='/api/clan/action');
+  assert.equal(writes.length,3);
+  assert.equal(writes[1].body.state.bag[0].count,15);
+  assert.equal(writes[2].body.expectedSaveVersion,14);
+  await assert.rejects(h.win.PPA.ppaSaveGame({bag:[]},14),{code:'CLOUD_SAVE_NOT_LOADED'});
+  assert.equal(h.cloud.ready,false);
+  h=harness();await h.win.PPA.ppaLoadSave();h.setSnap(null);
+  await assert.rejects(h.win.PPA.ppaWarehouseTransfer(req),e=>e.warehouseNoReload===true);
+  assert.equal(h.cloud.ready,true);
+  assert.equal(h.calls.some(c=>c.path==='/api/clan/action'),false);
+  h=harness();await h.win.PPA.ppaLoadSave();h.setFailMove();
+  await assert.rejects(h.win.PPA.ppaWarehouseTransfer(req),/lost response/);
+  assert.equal(h.cloud.ready,false);
+  await assert.rejects(h.win.PPA.ppaSaveGame({bag:[]},13),{code:'CLOUD_SAVE_NOT_LOADED'});
+  h=harness();await h.win.PPA.ppaLoadSave();h.setFailSave();
+  await assert.rejects(h.win.PPA.ppaWarehouseTransfer(req),e=>e.warehouseNoReload===true);
+  assert.equal(h.cloud.ready,true);
+  assert.equal(h.calls.some(c=>c.path==='/api/clan/action'),false);
+  console.log('PASS warehouse bridge: exclusive queue, live bag, exact version, no stale write, network and preflight failures.');
+}
