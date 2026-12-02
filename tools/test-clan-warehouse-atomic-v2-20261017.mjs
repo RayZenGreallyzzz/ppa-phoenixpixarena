@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 
 const src=fs.readFileSync('src/clan-online.js','utf8').replace('export async function handleClanOnline','async function handleClanOnline');
-const context=vm.createContext({crypto:webcrypto,TextEncoder,URLSearchParams,Response,console,setTimeout});
+const context=vm.createContext({crypto:webcrypto,TextEncoder,URL,URLSearchParams,Response,console,setTimeout});
 vm.runInContext(src,context);
 vm.runInContext("reqClan=async function(env,id){return {m:{role:env.DB.role},c:{id:env.DB.clan_id,leader_id:env.DB.leader_id,storage_unlocked:1}}};metaRow=async function(env,cid){return env.DB.data.meta[cid]};saveRow=async function(env,id){const r=env.DB.data.saves[id];return r?{row:JSON.parse(JSON.stringify(r)),state:JSON.parse(r.state_json)}:null};state=async function(env,id){const s=JSON.parse(env.DB.data.meta[env.DB.clan_id].storage_json);return {storage:{used:s.length,items:s}}}",context);
 const transfer=vm.runInContext('clanWarehouseTransferV2',context);
@@ -132,3 +132,11 @@ assert.deepEqual(db.data,denied,'production read-only request has zero DB change
 const html=fs.readFileSync('public/index.html','utf8');
 assert.ok(html.includes('put.disabled=true;putAll.disabled=true;take.disabled=true;takeAll.disabled=true;'),'both UI paths remain frozen');
 console.log('PASS V2 (feature disabled): potion x15, gear/pet/resources, exact serialisation, personal/premium unaffected, replay and concurrent dedup, conflict rollback, permission/full bag checks, production read-only.');
+
+// Regression: asynchronous action rejection must reach the API as structured JSON.
+vm.runInContext("auth=async()=>({id:'777'});schema=async()=>{};ensurePlayer=async()=>({nickname:'Test'});action=async()=>{warehouseV2Fail('Test refusal')}",context);
+const endpoint=vm.runInContext('handleClanOnline',context);
+const rejected=await endpoint({url:'https://test.invalid/api/clan/action',method:'POST',json:async()=>({action:'put'}),headers:{get:()=>''}},{});
+assert.equal(rejected.status,409);
+assert.equal((await rejected.json()).code,'CLAN_WAREHOUSE_V2_REJECTED');
+console.log('PASS: async clan API rejection preserves status and code.');
