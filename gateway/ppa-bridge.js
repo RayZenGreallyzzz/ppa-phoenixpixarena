@@ -9,6 +9,7 @@
   var saveConflict=null;
   var saveConflictKey='';
   var cloudSaveLoaded=false;
+  var warehouseBusy=false;
 
   function tg(){try{return window.Telegram&&window.Telegram.WebApp}catch(_){return null}}
   function initData(){var x=tg();return x&&x.initData?String(x.initData):''}
@@ -118,8 +119,7 @@
     return Number(knownSaveVersion)||0;
   }
 
-  function queueSave(state,version){
-    saveQueue=saveQueue.catch(function(){}).then(async function(){
+  async function performSave(state,version){
       if(!cloudSaveLoaded){
         var e=new Error('Облачный сейв ещё не загружен. Локальный кэш не может перезаписать Telegram-сейв.');
         e.code='CLOUD_SAVE_NOT_LOADED';e.status=409;throw e;
@@ -163,8 +163,47 @@
         }
         throw err;
       }
-    });
+  }
+
+  function queueSave(state,version){
+    if(warehouseBusy){var e=new Error('Перенос предмета ещё выполняется.');e.code='CLAN_WAREHOUSE_BUSY';return Promise.reject(e)}
+    saveQueue=saveQueue.catch(function(){}).then(function(){return performSave(state,version)});
     return saveQueue;
+  }
+
+  // Serialize the fresh save and the warehouse operation as one client-side barrier.
+  // Never use pxSave here: it may precede the purchase/drop just displayed in the bag.
+  function queueWarehouseTransfer(req){
+    if(warehouseBusy||!cloudSaveLoaded||!window.PPA_CLOUD||!window.PPA_CLOUD.ready||
+       !req||!['put','take'].includes(req.action)||!/^w2_[A-Za-z0-9_-]{16,90}$/.test(String(req.requestId||''))){
+      var e=new Error('Склад или облачная сумка ещё не готовы. Ничего не перемещено.');e.warehouseNoReload=true;return Promise.reject(e);
+    }
+    warehouseBusy=true;
+    var cloud=window.PPA_CLOUD,attempted=false,flushedVersion=null;
+    clearTimeout(cloud.timer);cloud.timer=0;cloud.ready=false;
+    var operation=saveQueue.catch(function(){}).then(async function(){
+      await auth();
+      if(!cloudSaveLoaded||typeof window.ppaBuildSaveObject!=='function')throw new Error('Актуальная сумка недоступна.');
+      var snap=window.ppaBuildSaveObject();
+      if(!snap||typeof snap!=='object'||!Array.isArray(snap.bag))throw new Error('Актуальная сумка недоступна.');
+      var saved=await performSave(snap,knownSaveVersion);
+      if(!saved||saved.ok!==true||!Number.isSafeInteger(saved.version)||saved.version<0)throw new Error('Сервер не подтвердил версию сумки.');
+      // Any outcome after the request is sent requires a real cloud load. A lost
+      // response may mean it committed; queued stale snapshots must not upload.
+      flushedVersion=saved.version;
+      attempted=true;cloudSaveLoaded=false;
+      return call('/api/clan/action',Object.assign({},req,{expectedSaveVersion:saved.version}));
+    }).catch(async function(err){
+      if(!attempted&&cloudSaveLoaded){err.warehouseNoReload=true;cloud.ready=true;}
+      // A definitive refusal with the same cloud version cannot have moved the item.
+      // Preserve the live bag and leave the window open; ambiguous failures still reload.
+      if(attempted&&err&&(err.code==='CLAN_STORAGE_READONLY'||err.code==='CLAN_WAREHOUSE_V2_REJECTED')){
+        try{var check=await call('/api/save/load');if(check&&check.ok&&check.version===flushedVersion){cloudSaveLoaded=true;cloud.ready=true;err.warehouseNoReload=true;}}catch(_){}
+      }
+      throw err;
+    }).finally(function(){warehouseBusy=false;});
+    saveQueue=operation;
+    return operation;
   }
 
   async function renameWithSyncedCard(nickname,requestId){
@@ -234,8 +273,10 @@
     ppaAuthTelegram:auth,
     ppaLoadProfile:loadProfileServerOnly,
     ppaLoadSave:async function(){
+      if(warehouseBusy){var e=new Error('Перенос предмета ещё выполняется.');e.code='CLAN_WAREHOUSE_BUSY';throw e;}
       await auth();
       var r=await call('/api/save/load');
+      if(warehouseBusy){var e=new Error('Перенос предмета ещё выполняется.');e.code='CLAN_WAREHOUSE_BUSY';throw e;}
       noteSaveVersion(r&&r.version!=null?r.version:0);
       cloudSaveLoaded=true;
       saveConflict=null;saveConflictKey='';
@@ -243,6 +284,7 @@
       return r;
     },
     ppaSaveGame:async function(state,version){await auth();return queueSave(state,version)},
+    ppaWarehouseTransfer:function(req){return queueWarehouseTransfer(req)},
     ppaRegisterCharacter:async function(nickname,classKey){
       await auth();
       var r=await call('/api/character/register',{nickname:nickname,classKey:classKey||''});

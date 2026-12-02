@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 
 const src=fs.readFileSync('src/clan-online.js','utf8').replace('export async function handleClanOnline','async function handleClanOnline');
-const context=vm.createContext({crypto:webcrypto,TextEncoder,URLSearchParams,Response,console,setTimeout});
+const context=vm.createContext({crypto:webcrypto,TextEncoder,URL,URLSearchParams,Response,console,setTimeout});
 vm.runInContext(src,context);
 vm.runInContext("reqClan=async function(env,id){return {m:{role:env.DB.role},c:{id:env.DB.clan_id,leader_id:env.DB.leader_id,storage_unlocked:1}}};metaRow=async function(env,cid){return env.DB.data.meta[cid]};saveRow=async function(env,id){const r=env.DB.data.saves[id];return r?{row:JSON.parse(JSON.stringify(r)),state:JSON.parse(r.state_json)}:null};state=async function(env,id){const s=JSON.parse(env.DB.data.meta[env.DB.clan_id].storage_json);return {storage:{used:s.length,items:s}}}",context);
 const transfer=vm.runInContext('clanWarehouseTransferV2',context);
@@ -60,7 +60,7 @@ function mockDb(bag=[],warehouse=[]){
   };return db;
 }
 const nextReq=(()=>{let n=1;return ()=>('atomic_case_'+String(n++).padStart(9,'0'))})();
-const call=async(db,actionType,attrs={})=>transfer({DB:db,CLAN_WAREHOUSE_TRANSFER_V2:'ENABLED_FOR_TEST'},id,p,{action:actionType,requestId:nextReq(),source:'keeper',...attrs});
+const call=async(db,actionType,attrs={})=>transfer({DB:db,CLAN_WAREHOUSE_TRANSFER_V2:'ENABLED_FOR_TEST'},id,p,{action:actionType,requestId:nextReq(),expectedSaveVersion:db.data.saves[id].version,source:'keeper',...attrs});
 const read=async r=>await r.json();
 let db=mockDb([potion]);
 const baseOther=JSON.stringify(db.data.meta.beta),before=JSON.parse(db.data.saves[id].state_json);
@@ -97,19 +97,26 @@ await assert.rejects(()=>call(db,'put',{bagIndex:0,item:{...potion,count:10}}),/
 assert.deepEqual(db.data,old,'mismatched potion stack never consumed');
 await assert.rejects(()=>call(db,'put',{bagIndex:0,item:{uid:potion.uid,name:potion.name,count:15}}),/количество уже изменились/);
 assert.deepEqual(db.data,old,'old client lacking kind/refId cannot burn potions');
+await assert.rejects(()=>call(db,'put',{bagIndex:0,item:clone(potion),expectedSaveVersion:11}),/Версия сумки изменилась/);
+assert.deepEqual(db.data,old,'a newer cloud save cannot be used for an earlier click');
 db.forceConflict=true;
 await assert.rejects(()=>call(db,'put',{bagIndex:0,item:clone(potion)}),/одновременно/);
 assert.deepEqual(db.data,old,'CAS conflict rollback touches neither bag nor warehouse nor op log');
 db=mockDb([potion,potion]);const repeated='same_requested_once_12345';
 const parallel=await Promise.all([
-  transfer({DB:db},id,p,{action:'put',requestId:repeated,bagIndex:0,item:clone(potion)}),
-  transfer({DB:db},id,p,{action:'put',requestId:repeated,bagIndex:0,item:clone(potion)})
+  transfer({DB:db},id,p,{action:'put',requestId:repeated,expectedSaveVersion:12,bagIndex:0,item:clone(potion)}),
+  transfer({DB:db},id,p,{action:'put',requestId:repeated,expectedSaveVersion:12,bagIndex:0,item:clone(potion)})
 ]);
 const results=await Promise.all(parallel.map(read));
 assert.equal(results.filter(x=>x.duplicate).length,1,'one concurrent request recognized as duplicate');
 assert.equal(JSON.parse(db.data.saves[id].state_json).bag.length,1);
 assert.equal(JSON.parse(db.data.meta.alpha.storage_json).length,1,'one of two identical stacks transferred');
 assert.equal(Object.keys(db.data.ops).length,1,'durable op guard retained');
+db=mockDb([{...gear,level:undefined,lvl:20}]);
+assert.equal((await read(await call(db,'put',{bagIndex:0,item:{...gear,level:20}}))).ok,true,'legacy lvl is accepted as level');
+db=mockDb([{...potion,count:'broken'}]);const malformed=clone(db.data);
+await assert.rejects(()=>call(db,'put',{bagIndex:0,item:{...potion,count:1}}),/количество уже изменились/);
+assert.deepEqual(db.data,malformed,'invalid counts never silently become one');
 db=mockDb([gear],[gear]);const duplicated=clone(db.data);
 await assert.rejects(()=>call(db,'put',{bagIndex:0,item:clone(gear)}),/уникальный предмет уже есть/);
 assert.deepEqual(db.data,duplicated,'unique gear cannot duplicate');
@@ -125,3 +132,11 @@ assert.deepEqual(db.data,denied,'production read-only request has zero DB change
 const html=fs.readFileSync('public/index.html','utf8');
 assert.ok(html.includes('put.disabled=true;putAll.disabled=true;take.disabled=true;takeAll.disabled=true;'),'both UI paths remain frozen');
 console.log('PASS V2 (feature disabled): potion x15, gear/pet/resources, exact serialisation, personal/premium unaffected, replay and concurrent dedup, conflict rollback, permission/full bag checks, production read-only.');
+
+// Regression: asynchronous action rejection must reach the API as structured JSON.
+vm.runInContext("auth=async()=>({id:'777'});schema=async()=>{};ensurePlayer=async()=>({nickname:'Test'});action=async()=>{warehouseV2Fail('Test refusal')}",context);
+const endpoint=vm.runInContext('handleClanOnline',context);
+const rejected=await endpoint({url:'https://test.invalid/api/clan/action',method:'POST',json:async()=>({action:'put'}),headers:{get:()=>''}},{});
+assert.equal(rejected.status,409);
+assert.equal((await rejected.json()).code,'CLAN_WAREHOUSE_V2_REJECTED');
+console.log('PASS: async clan API rejection preserves status and code.');
