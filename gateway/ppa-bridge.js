@@ -101,15 +101,26 @@
     return call('/api/profile/load');
   }
 
+  // A classic-script top-level const is lexical, not a window property.
+  function cloudRuntime(){
+    try{if(typeof PPA_CLOUD!=='undefined'&&PPA_CLOUD)return PPA_CLOUD;}catch(_){}
+    return window.PPA_CLOUD||null;
+  }
+  function liveWarehouseSnapshot(){
+    if(typeof ppaBuildSaveObject==='function')return ppaBuildSaveObject();
+    if(typeof window.ppaBuildSaveObject==='function')return window.ppaBuildSaveObject();
+    return null;
+  }
+
   function noteSaveVersion(v){
     v=Number(v);
     if(!Number.isFinite(v)||v<0)return;
     knownSaveVersion=Math.floor(v);
-    try{if(window.PPA_CLOUD)window.PPA_CLOUD.version=knownSaveVersion}catch(_){}
+    try{var cloud=cloudRuntime();if(cloud)cloud.version=knownSaveVersion}catch(_){}
   }
 
   async function resolveSaveVersion(hint){
-    if(Number.isFinite(Number(knownSaveVersion)))return Number(knownSaveVersion);
+    if(knownSaveVersion!==null&&Number.isFinite(Number(knownSaveVersion)))return Number(knownSaveVersion);
     if(hint!==null&&hint!==undefined&&hint!==''&&Number.isFinite(Number(hint))){
       noteSaveVersion(hint);
       return Number(knownSaveVersion);
@@ -149,10 +160,8 @@
           // Close the save gate until a real /api/save/load re-establishes authority.
           cloudSaveLoaded=false;
           try{
-            if(window.PPA_CLOUD){
-              window.PPA_CLOUD.saveConflict=saveConflict;
-              window.PPA_CLOUD.ready=false;
-            }
+            var cloud=cloudRuntime();
+            if(cloud){cloud.saveConflict=saveConflict;cloud.ready=false;}
           }catch(_){}
           if(saveConflictKey!==conflictKey){
             saveConflictKey=conflictKey;
@@ -174,17 +183,18 @@
   // Serialize the fresh save and the warehouse operation as one client-side barrier.
   // Never use pxSave here: it may precede the purchase/drop just displayed in the bag.
   function queueWarehouseTransfer(req){
-    if(warehouseBusy||!cloudSaveLoaded||!window.PPA_CLOUD||!window.PPA_CLOUD.ready||
+    var cloud=cloudRuntime();
+    if(warehouseBusy||!cloudSaveLoaded||!cloud||!cloud.ready||
        !req||!['put','take'].includes(req.action)||!/^w2_[A-Za-z0-9_-]{16,90}$/.test(String(req.requestId||''))){
       var e=new Error('Склад или облачная сумка ещё не готовы. Ничего не перемещено.');e.warehouseNoReload=true;return Promise.reject(e);
     }
     warehouseBusy=true;
-    var cloud=window.PPA_CLOUD,attempted=false,flushedVersion=null;
+    var attempted=false,flushedVersion=null;
     clearTimeout(cloud.timer);cloud.timer=0;cloud.ready=false;
     var operation=saveQueue.catch(function(){}).then(async function(){
       await auth();
-      if(!cloudSaveLoaded||typeof window.ppaBuildSaveObject!=='function')throw new Error('Актуальная сумка недоступна.');
-      var snap=window.ppaBuildSaveObject();
+      if(!cloudSaveLoaded)throw new Error('Актуальная сумка недоступна.');
+      var snap=liveWarehouseSnapshot();
       if(!snap||typeof snap!=='object'||!Array.isArray(snap.bag))throw new Error('Актуальная сумка недоступна.');
       var saved=await performSave(snap,knownSaveVersion);
       if(!saved||saved.ok!==true||!Number.isSafeInteger(saved.version)||saved.version<0)throw new Error('Сервер не подтвердил версию сумки.');
@@ -211,7 +221,7 @@
     var snapshot=currentSaveSnapshot();
     if(snapshot&&typeof snapshot==='object'){
       var version=null;
-      try{version=window.PPA_CLOUD&&window.PPA_CLOUD.version}catch(_){}
+      try{version=(cloudRuntime()||{}).version}catch(_){}
       try{await queueSave(snapshot,version)}catch(syncErr){throw syncErr}
     }
     try{
@@ -253,11 +263,8 @@
     saveConflict=null;saveConflictKey='';
     cloudSaveLoaded=false;
     try{
-      if(window.PPA_CLOUD){
-        window.PPA_CLOUD.ready=false;
-        window.PPA_CLOUD.version=null;
-        window.PPA_CLOUD.saveConflict=null;
-      }
+      var cloud=cloudRuntime();
+      if(cloud){cloud.ready=false;cloud.version=null;cloud.saveConflict=null;}
     }catch(_){}
 
     try{window.alert((r&&r.message)||'Аккаунт удалён. Mini App будет перезапущен.')}catch(_){}
@@ -280,7 +287,7 @@
       noteSaveVersion(r&&r.version!=null?r.version:0);
       cloudSaveLoaded=true;
       saveConflict=null;saveConflictKey='';
-      try{if(window.PPA_CLOUD)window.PPA_CLOUD.saveConflict=null}catch(_){}
+      try{var cloud=cloudRuntime();if(cloud)cloud.saveConflict=null}catch(_){}
       return r;
     },
     ppaSaveGame:async function(state,version){await auth();return queueSave(state,version)},
@@ -292,7 +299,7 @@
       noteSaveVersion(loaded&&loaded.version!=null?loaded.version:0);
       cloudSaveLoaded=true;
       saveConflict=null;saveConflictKey='';
-      try{if(window.PPA_CLOUD)window.PPA_CLOUD.saveConflict=null}catch(_){}
+      try{var cloud=cloudRuntime();if(cloud)cloud.saveConflict=null}catch(_){}
 
       // First registration may add server-owned starter items (newbie chest).
       // Do NOT hot-run the full legacy loadGame() here: it is a startup loader
@@ -352,7 +359,7 @@
       await auth();
       var snapshot=currentSaveSnapshot();
       if(snapshot&&typeof snapshot==='object'){
-        var version=null;try{version=window.PPA_CLOUD&&window.PPA_CLOUD.version}catch(_){}
+        var version=null;try{version=(cloudRuntime()||{}).version}catch(_){}
         await queueSave(snapshot,version);
       }
       var r=await call('/api/stat-chest/open',payload||{});

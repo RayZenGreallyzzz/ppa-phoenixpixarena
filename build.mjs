@@ -9,7 +9,7 @@ const ROOT = process.cwd();
 const EXPECTED_PARTS = 12;
 const EXPECTED_SOURCE_SHA256 = 'a23969659df17d6f303e688c296f4a2de67b4be8b702693a1760afb4971e43b7';
 const parts = Array.from({length:EXPECTED_PARTS},(_,i)=>`PPA${String(i+1).padStart(2,'0')}.bin`);
-const CLIENT_BUILD = 'v644-mob-pursuit-slots-20261004';
+const CLIENT_BUILD = 'v645-warehouse-cloud-binding-20261202';
 
 const missing = parts.filter((name)=>!fs.existsSync(path.join(ROOT,name)));
 if (missing.length) {
@@ -894,7 +894,7 @@ const PPA_BOOT_INLINE_CSS=
   '@media(max-height:650px){#ppaBootHud{height:34vh!important;min-height:165px!important;padding-top:14px!important}#ppaBootTagline{margin-top:7px!important;padding-top:6px!important}}';
 
 const PPA_BOOT_SEED=
-  '<meta name="theme-color" content="#050302">'+
+  '<meta charset="utf-8"><meta name="theme-color" content="#050302">'+
   '<style id="ppaBootInlineStyle">html,body{background:#050302!important}'+PPA_BOOT_INLINE_CSS+'</style>'+
   '<script>document.documentElement.classList.add("ppaBootActive");</script>'+
   '<script>window.PPA_CLIENT_BUILD='+JSON.stringify(CLIENT_BUILD)+';window.PPA_REALTIME_V2_ACTIVE=true;window.PPA_BOSS_TEST_OPEN=false;window.PPA_TEST_ALL_DUNGEONS=false;</script>'+
@@ -8880,6 +8880,9 @@ output = output.replace('</body>', `<script src="${js('telegram-safe-ui.js')}"><
 <script src="${js('mimic-sombrero-arena.js')}"></script>
 <script src="${js('realtime-debug-bridge.js')}"></script>\n\n<script src="${js('remote-player-3d-dispatch.js')}"></script>\n<script src="${js('remote-combat-fx.js')}"></script>\n<script src="${js('remote-pet-renderer.js')}"></script>\n<script src="${js('ruri-pet-runtime.js')}"></script>\n<script src="${js('legendary-gear-art.js')}"></script>\n<script src="${js('class-sync-client.js')}"></script>\n<script src="${js('social-ui.js')}"></script>\n<script src="${js('realtime-identity-sync.js')}"></script>\n</body>`);
 
+// External classic scripts must not inherit a legacy document encoding.
+output=output.replace(/<script\b([^>]*\bsrc=["'][^"']+["'][^>]*)>/gi,(all,attrs)=>/\bcharset\s*=/i.test(attrs)?all:'<script charset="utf-8"'+attrs+'>');
+output=output.replace(/(\bsrc=["'](?:\.\/)?\/?game\/ppa-bridge\.js)(?:\?[^"']*)?(["'])/gi,(_all,prefix,quote)=>prefix+'?v='+CLIENT_BUILD+quote);
 fs.writeFileSync(path.join(publicDir, 'index.html'), output, 'utf8');
 console.log(`PPA build complete: ${count} unique embedded images externalized.`);
 console.log('Telegram bridge: /game/ppa-bridge.js');

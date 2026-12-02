@@ -8,7 +8,7 @@ must(a>=0&&b>a,'save conflict handler missing');
 const block=s.slice(a,b);
 must(block.includes('cloudSaveLoaded=false;'),'conflict must close save gate');
 must(block.includes('saveConflictKey!==conflictKey'),'conflict toast dedupe latch missing');
-must(block.includes('window.PPA_CLOUD.ready=false'),'cloud ready flag must drop on conflict');
+must(block.includes('var cloud=cloudRuntime()')&&block.includes('cloud.ready=false'),'real lexical cloud ready flag must drop on conflict');
 must(!/noteSaveVersion\s*\(\s*conflictCurrent/.test(block),'conflict must not advance known save version');
 const load=s.indexOf('ppaLoadSave:async function()');
 must(load>=0,'cloud load entry missing');
