@@ -91,7 +91,7 @@ console.log('PASS V2 client end-to-end: Keeper + Clan Master, 15 potions, metada
 /* Execute the actual gateway bridge with fake HTTP; no Telegram/D1 access. */
 {
   const req={action:'put',requestId:'w2_test_nonce_123456789',bagIndex:0,item:{name:'Potion',count:15}};
-  function harness(){
+  function harness(lexical=false){
     const calls=[];let version=12,gate=null,failMove=false,failSave=false,refuseMove=false;
     const cloud={ready:true,version:12,timer:0};
     let snap={bag:[{name:'Potion',count:15}]};
@@ -116,8 +116,10 @@ console.log('PASS V2 client end-to-end: Keeper + Clan Master, 15 potions, metada
       }
       throw Error('unexpected '+path);
     };
-    vm.runInNewContext(bridge,{window:win,fetch,localStorage:ls,sessionStorage:ls,
-      setTimeout(f){f();return 1},clearTimeout(){},showPickup(){},console});
+    const ctx={window:win,fetch,localStorage:ls,sessionStorage:ls,
+      setTimeout(f){f();return 1},clearTimeout(){},showPickup(){},console};
+    if(lexical){ctx.runtimeCloud=cloud;ctx.liveSnapshot=()=>snap;delete win.PPA_CLOUD;delete win.ppaBuildSaveObject;}
+    vm.runInNewContext((lexical?'const PPA_CLOUD=runtimeCloud;const ppaBuildSaveObject=liveSnapshot;\n':'')+bridge,ctx);
     return {win,cloud,calls,setGate(p){gate=p},setSnap(s){snap=s},
       setFailMove(){failMove=true},setFailSave(){failSave=true},setRefuseMove(){refuseMove=true}};
   }
@@ -154,5 +156,14 @@ console.log('PASS V2 client end-to-end: Keeper + Clan Master, 15 potions, metada
   h=harness();await h.win.PPA.ppaLoadSave();h.setRefuseMove();
   await assert.rejects(h.win.PPA.ppaWarehouseTransfer(req),e=>e.warehouseNoReload===true&&e.code==='CLAN_STORAGE_READONLY');
   assert.equal(h.cloud.ready,true,'confirmed refusal with unchanged save does not reload');
-  console.log('PASS warehouse bridge: exclusive queue, live bag, exact version, no stale write, network and preflight failures.');
+  h=harness(true);await h.win.PPA.ppaLoadSave();
+  assert.equal(h.win.PPA_CLOUD,undefined,'real game uses a top-level lexical const, not window');
+  await h.win.PPA.ppaWarehouseTransfer(req);
+  assert.equal(h.cloud.ready,false);
+  assert.ok(h.calls.some(c=>c.path==='/api/clan/action'),'lexical cloud state allows actual transfer');
+  h=harness(true);await h.win.PPA.ppaLoadSave();h.setRefuseMove();
+  await assert.rejects(h.win.PPA.ppaWarehouseTransfer(req),e=>e.warehouseNoReload===true);
+  assert.equal(h.cloud.ready,true,'lexical cloud readiness restored after known rejection');
+  assert.match(html.slice(0,1024),/<meta charset="utf-8">/i,'UTF-8 declared in first 1024 bytes');
+  console.log('PASS warehouse bridge: exclusive queue, live bag, exact version, lexical cloud state, no stale write, network and preflight failures.');
 }
