@@ -221,7 +221,7 @@
     var snapshot=currentSaveSnapshot();
     if(snapshot&&typeof snapshot==='object'){
       var version=null;
-      try{version=window.PPA_CLOUD&&window.PPA_CLOUD.version}catch(_){}
+      try{version=(cloudRuntime()||{}).version}catch(_){}
       try{await queueSave(snapshot,version)}catch(syncErr){throw syncErr}
     }
     try{
@@ -263,11 +263,8 @@
     saveConflict=null;saveConflictKey='';
     cloudSaveLoaded=false;
     try{
-      if(window.PPA_CLOUD){
-        window.PPA_CLOUD.ready=false;
-        window.PPA_CLOUD.version=null;
-        window.PPA_CLOUD.saveConflict=null;
-      }
+      var cloud=cloudRuntime();
+      if(cloud){cloud.ready=false;cloud.version=null;cloud.saveConflict=null;}
     }catch(_){}
 
     try{window.alert((r&&r.message)||'Аккаунт удалён. Mini App будет перезапущен.')}catch(_){}
@@ -290,7 +287,7 @@
       noteSaveVersion(r&&r.version!=null?r.version:0);
       cloudSaveLoaded=true;
       saveConflict=null;saveConflictKey='';
-      try{if(window.PPA_CLOUD)window.PPA_CLOUD.saveConflict=null}catch(_){}
+      try{var cloud=cloudRuntime();if(cloud)cloud.saveConflict=null}catch(_){}
       return r;
     },
     ppaSaveGame:async function(state,version){await auth();return queueSave(state,version)},
@@ -302,7 +299,7 @@
       noteSaveVersion(loaded&&loaded.version!=null?loaded.version:0);
       cloudSaveLoaded=true;
       saveConflict=null;saveConflictKey='';
-      try{if(window.PPA_CLOUD)window.PPA_CLOUD.saveConflict=null}catch(_){}
+      try{var cloud=cloudRuntime();if(cloud)cloud.saveConflict=null}catch(_){}
 
       // First registration may add server-owned starter items (newbie chest).
       // Do NOT hot-run the full legacy loadGame() here: it is a startup loader
@@ -362,7 +359,7 @@
       await auth();
       var snapshot=currentSaveSnapshot();
       if(snapshot&&typeof snapshot==='object'){
-        var version=null;try{version=window.PPA_CLOUD&&window.PPA_CLOUD.version}catch(_){}
+        var version=null;try{version=(cloudRuntime()||{}).version}catch(_){}
         await queueSave(snapshot,version);
       }
       var r=await call('/api/stat-chest/open',payload||{});

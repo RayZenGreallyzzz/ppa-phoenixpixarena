@@ -8882,6 +8882,7 @@ output = output.replace('</body>', `<script src="${js('telegram-safe-ui.js')}"><
 
 // External classic scripts must not inherit a legacy document encoding.
 output=output.replace(/<script\b([^>]*\bsrc=["'][^"']+["'][^>]*)>/gi,(all,attrs)=>/\bcharset\s*=/i.test(attrs)?all:'<script charset="utf-8"'+attrs+'>');
+output=output.replace(/(\bsrc=["'](?:\.\/)?\/?game\/ppa-bridge\.js)(?:\?[^"']*)?(["'])/gi,(_all,prefix,quote)=>prefix+'?v='+CLIENT_BUILD+quote);
 fs.writeFileSync(path.join(publicDir, 'index.html'), output, 'utf8');
 console.log(`PPA build complete: ${count} unique embedded images externalized.`);
 console.log('Telegram bridge: /game/ppa-bridge.js');
